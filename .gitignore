@@ -1,0 +1,32 @@
+# Archivos compilados
+*.class
+bin/
+
+# Logs
+*.log
+
+# Archivos temporales del servidor
+.server.pid
+*.pid
+
+# Documentación (no subir por ahora)
+*.md
+
+# Archivos del sistema
+.DS_Store
+Thumbs.db
+
+# IDEs
+.idea/
+.vscode/
+*.iml
+*.iws
+*.ipr
+.project
+.classpath
+.settings/
+
+# Build
+target/
+build/
+out/
