@@ -9,9 +9,6 @@ bin/
 .server.pid
 *.pid
 
-# Documentación (no subir por ahora)
-*.md
-
 # Archivos del sistema
 .DS_Store
 Thumbs.db

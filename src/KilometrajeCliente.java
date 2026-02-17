@@ -7,12 +7,17 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
+import java.time.Instant;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ThreadLocalRandom;
+import java.util.concurrent.atomic.AtomicLong;
 
 public class KilometrajeCliente implements Runnable {
 
     private static final String HOST_POR_DEFECTO = "localhost";
     private static final int PUERTO_POR_DEFECTO = 7070;
+    private static final ConcurrentHashMap<String, AtomicLong> SECUENCIAS = new ConcurrentHashMap<>();
 
     private final String host;
     private final int puerto;
@@ -21,13 +26,19 @@ public class KilometrajeCliente implements Runnable {
     private final BigDecimal litros;
     private final boolean reenviar;
     private final boolean mostrarRespuesta;
+    private final boolean formatoExtendido;
 
     public KilometrajeCliente(String idVehiculo, int kms, BigDecimal litros, boolean reenviar) {
-        this(HOST_POR_DEFECTO, PUERTO_POR_DEFECTO, idVehiculo, kms, litros, reenviar, true);
+        this(HOST_POR_DEFECTO, PUERTO_POR_DEFECTO, idVehiculo, kms, litros, reenviar, true, true);
     }
 
     public KilometrajeCliente(String host, int puerto, String idVehiculo, int kms, BigDecimal litros,
                               boolean reenviar, boolean mostrarRespuesta) {
+        this(host, puerto, idVehiculo, kms, litros, reenviar, mostrarRespuesta, true);
+    }
+
+    public KilometrajeCliente(String host, int puerto, String idVehiculo, int kms, BigDecimal litros,
+                              boolean reenviar, boolean mostrarRespuesta, boolean formatoExtendido) {
         this.host = host;
         this.puerto = puerto;
         this.idVehiculo = idVehiculo;
@@ -35,14 +46,22 @@ public class KilometrajeCliente implements Runnable {
         this.litros = litros;
         this.reenviar = reenviar;
         this.mostrarRespuesta = mostrarRespuesta;
+        this.formatoExtendido = formatoExtendido;
     }
 
     @Override
     public void run() {
         try {
-            String respuesta = enviarRegistro(host, puerto, idVehiculo, kms, litros, mostrarRespuesta);
+            // Construir mensaje UNA VEZ para garantizar idempotencia en reenvíos
+            String mensaje = formatoExtendido ? 
+                            construirMensajeExtendido(idVehiculo, kms, litros) : 
+                            construirMensaje(idVehiculo, kms, litros);
+            
+            String respuesta = enviarLinea(host, puerto, mensaje, mostrarRespuesta);
+            
             if (reenviar) {
-                String respuestaDuplicado = enviarRegistro(host, puerto, idVehiculo, kms, litros, mostrarRespuesta);
+                // REUTILIZAR exactamente el mismo mensaje (mismo messageId/timestamp/seq)
+                String respuestaDuplicado = enviarLinea(host, puerto, mensaje, mostrarRespuesta);
                 if (mostrarRespuesta) {
                     System.out.println("Reenvio de " + idVehiculo + " -> " + respuestaDuplicado);
                 }
@@ -57,7 +76,15 @@ public class KilometrajeCliente implements Runnable {
 
     public static String enviarRegistro(String host, int puerto, String idVehiculo, int kms, BigDecimal litros,
                                         boolean mostrarRespuesta) throws IOException {
-        String mensaje = construirMensaje(idVehiculo, kms, litros);
+        return enviarRegistroExtendido(host, puerto, idVehiculo, kms, litros, mostrarRespuesta, true);
+    }
+
+    public static String enviarRegistroExtendido(String host, int puerto, String idVehiculo, int kms, 
+                                                 BigDecimal litros, boolean mostrarRespuesta, 
+                                                 boolean formatoExtendido) throws IOException {
+        String mensaje = formatoExtendido ? 
+                        construirMensajeExtendido(idVehiculo, kms, litros) : 
+                        construirMensaje(idVehiculo, kms, litros);
         return enviarLinea(host, puerto, mensaje, mostrarRespuesta);
     }
 
@@ -79,8 +106,25 @@ public class KilometrajeCliente implements Runnable {
     }
 
     public static String construirMensaje(String idVehiculo, int kms, BigDecimal litros) {
-        BigDecimal normalizado = litros.setScale(2, RoundingMode.UNNECESSARY);
+        BigDecimal normalizado = litros.setScale(2, RoundingMode.HALF_UP);
         return idVehiculo + ";" + kms + ";" + normalizado.toPlainString();
+    }
+
+    public static String construirMensajeExtendido(String idVehiculo, int kms, BigDecimal litros) {
+        BigDecimal normalizado = litros.setScale(2, RoundingMode.HALF_UP);
+        String messageId = generarMessageId(idVehiculo);
+        long timestamp = Instant.now().toEpochMilli();
+        long seq = obtenerSiguienteSeq(idVehiculo);
+        return idVehiculo + ";" + kms + ";" + normalizado.toPlainString() + 
+               ";" + messageId + ";" + timestamp + ";" + seq;
+    }
+
+    private static String generarMessageId(String idVehiculo) {
+        return idVehiculo + "-" + UUID.randomUUID().toString().substring(0, 13).replace("-", "");
+    }
+
+    private static long obtenerSiguienteSeq(String idVehiculo) {
+        return SECUENCIAS.computeIfAbsent(idVehiculo, k -> new AtomicLong(0)).incrementAndGet();
     }
 
     public static String generarIdVehiculo(int indice) {
